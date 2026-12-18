@@ -1,0 +1,50 @@
+name: Post approved Short to YouTube
+
+on:
+  schedule:
+    - cron: "30 3 * * *"      # every day 09:00 India time (03:30 UTC)
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Only check the queue, do not upload"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: youtube-post
+  cancel-in-progress: false
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the queue
+        run: python3 youtube/post.py --dry-run
+      - name: Upload the approved Short
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+        run: python3 youtube/post.py
+      - name: Remove the uploaded video file and record the post
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          q = json.load(open("youtube/queue.json", encoding="utf-8"))
+          done = {p["id"] for p in json.load(open("youtube/posted.json", encoding="utf-8"))} if os.path.exists("youtube/posted.json") else set()
+          for e in q:
+              if e["id"] in done and os.path.exists("youtube/" + e["file"]):
+                  os.remove("youtube/" + e["file"])
+                  print("removed", e["file"])
+          PY
+          git config user.name "mastergarach-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add -A youtube
+          git diff --cached --quiet || git commit -m "Posted a Short to YouTube and removed its video file"
+          git push
